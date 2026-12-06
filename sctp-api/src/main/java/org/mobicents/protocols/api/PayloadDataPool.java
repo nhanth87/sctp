@@ -21,7 +21,7 @@
 package org.mobicents.protocols.api;
 
 import io.netty.buffer.ByteBuf;
-import org.jctools.queues.MpscArrayQueue;
+import org.jctools.queues.MpmcArrayQueue;
 
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -30,7 +30,12 @@ import java.util.concurrent.atomic.AtomicInteger;
  * High-performance object pool for PayloadData optimized for telecom workloads.
  * 
  * Designed for high-throughput scenarios (500K+ msg/s) with large memory (32GB+).
- * Uses adaptive sizing and JCTools MpscArrayQueue for minimal GC pressure.
+ * Uses adaptive sizing and JCTools MpmcArrayQueue for minimal GC pressure.
+ *
+ * <p>Multi-consumer by necessity: one Management serves every association, and each
+ * association's event loop acquires from this pool. An MPSC queue polled from two
+ * event loops handed the same PayloadData to two messages; one released the other's
+ * ByteBuf (IllegalReferenceCountException) and the association was closed under load.
  * 
  * Memory calculation for 32GB RAM, 500K msg/s:
  * - Object lifetime: ~10-50ms (processing + network latency)
@@ -63,7 +68,7 @@ public final class PayloadDataPool {
     private static final double LOW_HIT_RATE_THRESHOLD = 0.70;
     private static final int ADAPTIVE_CHECK_INTERVAL = 10_000; // Check every 10K operations
     
-    private final MpscArrayQueue<PayloadData> pool;
+    private final MpmcArrayQueue<PayloadData> pool;
     private volatile int maxPoolSize;
     private final boolean enabled;
     private final boolean adaptive;
@@ -105,7 +110,7 @@ public final class PayloadDataPool {
         this.adaptive = adaptive;
         // Round up to power of 2 for JCTools efficiency
         int capacity = roundUpToPowerOf2(Math.min(maxPoolSize, 100_000));
-        this.pool = new MpscArrayQueue<>(capacity);
+        this.pool = new MpmcArrayQueue<>(Math.max(2, capacity));
         
         if (enabled) {
             // Pre-allocate pool with initial capacity
@@ -115,7 +120,7 @@ public final class PayloadDataPool {
     }
     
     /**
-     * Round up to the next power of 2 for JCTools MpscArrayQueue efficiency.
+     * Round up to the next power of 2 for JCTools MpmcArrayQueue efficiency.
      */
     private static int roundUpToPowerOf2(int size) {
         int capacity = 1;
@@ -330,7 +335,7 @@ public final class PayloadDataPool {
      */
     public long estimateMemoryUsage() {
         // Rough estimate: each PayloadData ~200 bytes (object header + fields)
-        // Pool overhead: MpscArrayQueue internal array
+        // Pool overhead: MpmcArrayQueue internal array
         return currentPoolSize.get() * 200L + pool.capacity() * 8L; // 8 bytes per reference
     }
     

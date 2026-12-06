@@ -4,7 +4,7 @@
 	<parent>
 		<groupId>org.mobicents.protocols.sctp</groupId>
 		<artifactId>sctp-parent</artifactId>
-		<version>2.27.34</version>
+		<version>2.27.35</version>
 	</parent>
 
 	<artifactId>sctp-impl</artifactId>
@@ -56,6 +56,9 @@
 			<groupId>org.testng</groupId>
 			<artifactId>testng</artifactId>
 			<version>${testng.version}</version>
+			<!-- Tests only: at compile scope TestNG 6.2 leaked into every consumer and
+			     switched their surefire to the TestNG provider ("requires 6.14.3"). -->
+			<scope>test</scope>
 		</dependency>
 		<dependency>
 			<groupId>junit</groupId>
@@ -106,6 +109,20 @@
 				<groupId>org.apache.maven.plugins</groupId>
 				<artifactId>maven-clean-plugin</artifactId>
 				<version>3.2.0</version>
+				<!-- `mvn clean` also removes the persisted state and log (was a second,
+				     duplicate declaration of this plugin, which Maven refuses). -->
+				<configuration>
+					<filesets>
+						<fileset>
+							<directory>.</directory>
+							<includes>
+								<include>*_sctp.xml</include>
+								<include>sctptest.log</include>
+							</includes>
+							<followSymlinks>false</followSymlinks>
+						</fileset>
+					</filesets>
+				</configuration>
 				<executions>
 					<execution>
 						<id>remove-stale-test-state</id>
@@ -140,23 +157,7 @@
 					</suiteXmlFiles>
 				</configuration>
 			</plugin>	
-			<plugin>
-				<artifactId>maven-clean-plugin</artifactId>
-				<configuration>
-					<filesets>
-						<fileset>
-							<directory>.</directory>
-							<includes>
-								<include>*_sctp.xml</include>
-								<include>sctptest.log</include>
-							</includes>
-							<!-- <excludes> <exclude>**/important.log</exclude> <exclude>**/another-important.log</exclude> 
-								</excludes> -->
-							<followSymlinks>false</followSymlinks>
-						</fileset>
-					</filesets>
-				</configuration>
-			</plugin>					
+					
 		</plugins>
 	</build>
 	<properties>
