@@ -375,7 +375,15 @@ public class NettyServerImpl implements Server {
                 b.option(ChannelOption.SO_BACKLOG, 100);
             }
             b.childHandler(new NettySctpServerChannelInitializer(this, this.management));
-            this.applySctpOptions(b);
+            applySctpOptions(b, this.management);
+            Integer rcvbuf = this.management.getOptionSoRcvbuf();
+            Integer rmemDefault = readRmemDefault(RMEM_DEFAULT);
+            String window = acceptedWindowReport(this.name, rcvbuf, rmemDefault);
+            if (acceptedWindowBelowConfigured(rcvbuf, rmemDefault)) {
+                logger.warn(window);
+            } else {
+                logger.info(window);
+            }
         } else {
             b.channel(NioServerSocketChannel.class);
             b.option(ChannelOption.SO_BACKLOG, 100);
@@ -416,17 +424,66 @@ public class NettyServerImpl implements Server {
         }
     }
 
-    private void applySctpOptions(ServerBootstrap b) {
-        // SCTP standard options (usually supported)
-        b.childOption(SctpChannelOption.SCTP_NODELAY, this.management.getOptionSctpNodelay());
-        b.childOption(SctpChannelOption.SCTP_DISABLE_FRAGMENTS, this.management.getOptionSctpDisableFragments());
-        b.childOption(SctpChannelOption.SCTP_FRAGMENT_INTERLEAVE, this.management.getOptionSctpFragmentInterleave());
-        b.childOption(SctpChannelOption.SCTP_INIT_MAXSTREAMS, this.management.getOptionSctpInitMaxstreams());
-        
-        // Socket buffer options
-        b.childOption(SctpChannelOption.SO_SNDBUF, this.management.getOptionSoSndbuf());
-        b.childOption(SctpChannelOption.SO_RCVBUF, this.management.getOptionSoRcvbuf());
-        b.childOption(SctpChannelOption.SO_LINGER, this.management.getOptionSoLinger());
+    /**
+     * The kernel builds an accepted association from the LISTENING socket: its receive window
+     * (the listener's rcvbuf / 2) and its INIT stream counts are fixed when the peer's INIT
+     * arrives, before Netty sees the child channel. The JDK lets a listening SCTP socket set only
+     * SCTP_INIT_MAXSTREAMS, so the window comes from net.core.rmem_default.
+     *
+     * SO_RCVBUF is therefore NOT set on accepted channels. Raising it there cannot widen the
+     * window; it only raised the kernel's window-update threshold (rcvbuf >> net.sctp.rwnd_update_shift,
+     * 512 KiB for 8 MiB) above the whole 128 KiB window. Once the window closed the server never
+     * announced it open again, the client waited for its T3 timer each time, and the link carried
+     * one window per second (bpftrace 2026-12-05: sctp_eat_data -> IGNORE_TSN, rwnd 0).
+     */
+    static final java.nio.file.Path RMEM_DEFAULT = java.nio.file.Paths.get("/proc/sys/net/core/rmem_default");
+
+    /** The kernel's default socket receive buffer, or null where it cannot be read (not Linux). */
+    static Integer readRmemDefault(java.nio.file.Path path) {
+        try {
+            return Integer.valueOf(new String(java.nio.file.Files.readAllBytes(path),
+                    java.nio.charset.StandardCharsets.US_ASCII).trim());
+        } catch (java.io.IOException | NumberFormatException | SecurityException e) {
+            return null;
+        }
+    }
+
+    /**
+     * The receive window accepted associations will really get, stated at server start. With a
+     * configured SO_RCVBUF above net.core.rmem_default the window is smaller than configured:
+     * WARN with the setting that gives the configured size (the JDK cannot set SO_RCVBUF on a
+     * listening SCTP socket, so the host default is the only way to size it).
+     */
+    static boolean acceptedWindowBelowConfigured(Integer configuredRcvbuf, Integer rmemDefault) {
+        return rmemDefault != null && configuredRcvbuf != null && configuredRcvbuf > rmemDefault;
+    }
+
+    static String acceptedWindowReport(String server, Integer configuredRcvbuf, Integer rmemDefault) {
+        if (rmemDefault == null) {
+            return String.format("Server=%s: receive window of accepted associations is set by the OS default "
+                    + "receive buffer (net.core.rmem_default unreadable)", server);
+        }
+        if (acceptedWindowBelowConfigured(configuredRcvbuf, rmemDefault)) {
+            return String.format("Server=%s: accepted associations get a receive window of %d bytes "
+                    + "(net.core.rmem_default %d / 2), not the %d of the configured SO_RCVBUF %d. A closed "
+                    + "window stalls the link under load; set net.core.rmem_default=%d on this host.",
+                    server, rmemDefault / 2, rmemDefault, configuredRcvbuf / 2, configuredRcvbuf, configuredRcvbuf);
+        }
+        return String.format("Server=%s: accepted associations get a receive window of %d bytes "
+                + "(net.core.rmem_default %d / 2)", server, rmemDefault / 2, rmemDefault);
+    }
+
+    static void applySctpOptions(ServerBootstrap b, NettySctpManagementImpl management) {
+        // Fixed per association at INIT time: set on the listening socket.
+        b.option(SctpChannelOption.SCTP_INIT_MAXSTREAMS, management.getOptionSctpInitMaxstreams());
+
+        // Per-socket options of each accepted association
+        b.childOption(SctpChannelOption.SCTP_NODELAY, management.getOptionSctpNodelay());
+        b.childOption(SctpChannelOption.SCTP_DISABLE_FRAGMENTS, management.getOptionSctpDisableFragments());
+        b.childOption(SctpChannelOption.SCTP_FRAGMENT_INTERLEAVE, management.getOptionSctpFragmentInterleave());
+        b.childOption(SctpChannelOption.SCTP_INIT_MAXSTREAMS, management.getOptionSctpInitMaxstreams());
+        b.childOption(SctpChannelOption.SO_SNDBUF, management.getOptionSoSndbuf());
+        b.childOption(SctpChannelOption.SO_LINGER, management.getOptionSoLinger());
     }
 
     @Override
