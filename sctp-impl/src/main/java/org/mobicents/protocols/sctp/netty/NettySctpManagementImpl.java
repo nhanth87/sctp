@@ -1010,6 +1010,15 @@ public class NettySctpManagementImpl implements Management {
      */
     @Override
     public void stopAssociation(String assocName) throws Exception {
+        this.stopAssociation(assocName, false);
+    }
+
+    @Override
+    public void abortAssociation(String assocName) throws Exception {
+        this.stopAssociation(assocName, true);
+    }
+
+    private void stopAssociation(String assocName, boolean abort) throws Exception {
         if (!this.started) {
             throw new Exception(String.format("Management=%s not started", this.name));
         }
@@ -1024,7 +1033,7 @@ public class NettySctpManagementImpl implements Management {
             throw new Exception(String.format("No Association found for name=%s", assocName));
         }
 
-        ((NettyAssociationImpl) association).stop();
+        ((NettyAssociationImpl) association).stop(abort);
         this.store();
 
     }

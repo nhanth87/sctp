@@ -54,6 +54,10 @@ public class NettySctpClientHandler extends NettySctpChannelInboundHandlerAdapte
         }
         this.association.releaseChannelHandler(this);
 
+        if (this.closedByManagement) {
+            // stopAssociation / abortAssociation closed this channel: no reconnect from here.
+            return;
+        }
         this.association.scheduleConnect();
     }
 

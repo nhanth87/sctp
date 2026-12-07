@@ -348,10 +348,40 @@ logger.info(String.format("Shutdown for Association=%s", association.getName()))
 
     }
 
+    /**
+     * True once the association was stopped through the management and this channel closed
+     * for it. The stopped channel must not start a reconnect of its own: whoever starts the
+     * association again connects. It used to schedule one, start() began another, and each
+     * failed attempt of either rescheduled itself: two reconnect loops, one of them failing
+     * every second with "Address already in use" while the other held the port.
+     */
+    protected volatile boolean closedByManagement;
+
     protected void closeChannel() {
+        this.closeChannel(false);
+    }
+
+    /**
+     * @param abort no shutdown handshake: SO_LINGER 0, so the close sends ABORT (TCP: RST)
+     *        and the kernel frees the association at once
+     */
+    protected void closeChannel(boolean abort) {
 
         Channel ch = this.channel;
         if (ch != null) {
+            this.closedByManagement = true;
+            if (abort) {
+                try {
+                    if (ch instanceof PooledNioSctpChannel) {
+                        ((PooledNioSctpChannel) ch).abortOnClose();
+                    } else {
+                        ch.config().setOption(io.netty.channel.ChannelOption.SO_LINGER, 0);
+                    }
+                } catch (Exception e) {
+                    logger.warn(String.format("Cannot make the close of Association %s abortive, closing it gracefully: %s",
+                            this.association.getName(), e));
+                }
+            }
             try {
                 ch.close().sync();
             } catch (InterruptedException e) {

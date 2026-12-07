@@ -601,8 +601,17 @@ public class NettyAssociationImpl implements Association {
     }
 
     protected void stop() throws Exception {
+        this.stop(false);
+    }
+
+    /**
+     * @param abort close the channel with an SCTP ABORT (TCP: RST) instead of the shutdown
+     *        handshake: the peer is known not to answer, and the association must not stay in
+     *        the kernel, holding the local port, until its retransmissions give up
+     */
+    protected void stop(boolean abort) throws Exception {
         if (logger.isInfoEnabled()) {
-            logger.info(String.format("Management requested to stop %s", this.toString()));
+            logger.info(String.format("Management requested to %s %s", abort ? "abort" : "stop", this.toString()));
         }
         this.started = false;
         for (ManagementEventListener lstr : this.management.getManagementEventListeners()) {
@@ -615,7 +624,7 @@ public class NettyAssociationImpl implements Association {
 
         NettySctpChannelInboundHandlerAdapter handler = this.channelHandler;
         if (handler != null) {
-            handler.closeChannel();
+            handler.closeChannel(abort);
             this.releaseChannelHandler(handler);
         }
 

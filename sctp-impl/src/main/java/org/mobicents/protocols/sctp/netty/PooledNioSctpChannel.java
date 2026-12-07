@@ -56,6 +56,14 @@ public class PooledNioSctpChannel extends NioSctpChannel {
         this.notificationHandler = new SctpNotificationHandler(this);
     }
 
+    /**
+     * SO_LINGER 0: the next close() sends ABORT and frees the association at once, instead of
+     * the SHUTDOWN handshake a peer that no longer answers can never complete.
+     */
+    void abortOnClose() throws java.io.IOException {
+        javaChannel().setOption(com.sun.nio.sctp.SctpStandardSocketOptions.SO_LINGER, 0);
+    }
+
     @Override
     protected int doReadMessages(List<Object> buf) throws Exception {
         SctpChannel ch = javaChannel();

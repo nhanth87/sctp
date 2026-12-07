@@ -397,6 +397,25 @@ public interface Management {
 	public void stopAssociation(String associationName) throws Exception;
 
 	/**
+	 * Stop an Association whose peer does not answer any more (for example after missed
+	 * M3UA heartbeats): no SCTP shutdown handshake, the association is aborted and freed at
+	 * once.
+	 * <p>
+	 * A graceful stop of a dead association keeps it in the kernel until its retransmissions
+	 * get through or give up, minutes with the default timers. As long as it is there the
+	 * local port is taken, so a client cannot connect again from the same address, and after
+	 * the path is back both ends still wait for each other's backed-off retransmission.
+	 * <p>
+	 * An implementation without an abort stops the association the ordinary way.
+	 *
+	 * @param associationName
+	 * @throws Exception
+	 */
+	default void abortAssociation(String associationName) throws Exception {
+		stopAssociation(associationName);
+	}
+
+	/**
 	 * Get connection delay. If the client side {@link Association} dies due to
 	 * network failure or any other reason, it should attempt to reconnect after
 	 * connectDelay interval
